@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<evaluation>
+  <qa_pair>
+    <question>In the open smoke-test evaluation chart, look for the left-face Hold starting in the first measure. What is its duration in milliseconds? Answer with an integer.</question>
+    <answer>1250</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Find the left-face Hold in the first measure and check the song length. How many milliseconds of audio remain after that Hold ends? Answer with an integer.</question>
+    <answer>2000</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Convert the audio range from 1.000 to 2.000 seconds to musical positions. With the upper endpoint excluded, how many front-face notes start inside that range? Answer with an integer.</question>
+    <answer>2</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Identify the face carrying the first measure's Hold. What Region type is configured for that face? Answer with the Region name.</question>
+    <answer>PAD</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Convert the left-face Hold's ending bar position to audio time. At that time, what BPM does the chart's Timing map specify? Answer with an integer.</question>
+    <answer>120</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Among the front-face notes in the first measure, find the second and third by time and convert their positions to milliseconds. What is the time gap in milliseconds?</question>
+    <answer>750</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Inspect the audio excerpt from one second until one second after the left Hold ends. Given the attached audio's sample rate, what upper frequency in Hz does the spectrogram actually return if you request 10000 Hz?</question>
+    <answer>8000</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Find the left Hold and render its exact duration as a close-up. What absolute start time does the spectrogram return in milliseconds?</question>
+    <answer>750</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Read the first measure in pages of two notes. Compare the position of the last front-face Tap to the position of the left Hold. What is the absolute difference in DyNode units?</question>
+    <answer>1</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Review the active chart and attached audio. How many full measures at the chart's opening tempo and meter fit between the first Timing point and the end of the file?</question>
+    <answer>2</answer>
+  </qa_pair>
+</evaluation>

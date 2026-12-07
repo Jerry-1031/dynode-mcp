@@ -1,0 +1,33 @@
+---
+name: dynode-charting
+description: 用 DyNode MCP 从本地音频创作 Dynamix 或 Dynamite 谱面，或打开、检查、修改已有 DYN、XML、DY 谱面。在用户要求制谱、排键、改键、看频谱、导入 osu! Timing 或导出实机谱时使用。
+---
+
+# 用 DyNode MCP 制谱
+
+使用当前会话发现的 `dynode_*` 工具。文件参数用 DyNode 所在机器的绝对路径。安装配置与完整命令说明见 [dynode-mcp 使用指南](https://github.com/Jerry-1031/dynode-mcp#readme)。
+
+1. 只有音频时调用 `dynode_create_chart`，例如 `{"title":"曲名","audioPath":"C:/charts/song.ogg","bpm":150}`。已有谱面时调用 `dynode_open_chart` 并传 `path`。`.dyn` 直接打开，`.xml` 和 `.dy` 导入为可编辑项目。可用 `audioPath` 指定参考音频。
+2. 调用 `dynode_get_chart` 核对音频、Timing 和分区。未知 BPM 时先确认节拍与首拍；120 BPM、4/4、0 ms 是新建默认值。可用 `dynode_edit_timing` 指定 BPM、拍号和音频偏移。有与音频匹配的 osu! 谱面时，传 `{"path":"C:/charts/reference.osu"}` 给 `dynode_import_osu`。默认只导入 Timing，采音时可参考原谱物件。需要将物件也追加到当前谱面时才传 `importHitObjects: true`。拿到 `.osz` 时先解压，并按所选 `.osu` 的 `AudioFilename` 找音频。
+3. 需要查看音频时调用 `dynode_spectrogram`。例如 `{"startMs":60000,"endMs":63000,"lowHz":30,"highHz":700,"resolution":"frequency"}` 查看当前音频 1:00–1:03 的低频细节。把图上读到的秒数换成毫秒，给 `dynode_locate` 传 `{"points":[{"timeMs":62000}]}`。用结果的 `at` 对照节拍网格，再选择写入的小节和分拍。
+4. 调用 `dynode_add_notes` 分段批量写键。修改已有段落时，先用 `dynode_list_notes` 限定面和 `[from, to)`。存在 `nextOffset` 时传作下页的 `offset`。把当前谱面的 ID 传给 `dynode_update_notes`、`dynode_delete_notes` 或 `dynode_run_command`。重开后重新查询 ID。
+5. 回读修改过的段落，核对面、落点和长条结束位置。用 `dynode_save_chart` 保存可继续编辑的工程，例如 `{"path":"C:/charts/song-edited.dyn"}`。编辑用户提供的谱面时，优先另存为新文件。需要实机谱时再用 `dynode_export_chart` 写入 `.xml`。
+
+## 写键示例
+
+把下面参数传给 `dynode_add_notes`。
+
+```json
+{
+  "notes": [
+    {"at":{"bar":12,"fraction":"3/8"},"position":2},
+    {"face":"left","type":"hold","at":{"bar":12,"fraction":"1/2"},"until":{"bar":13},"position":3.5}
+  ]
+}
+```
+
+- 小节从 1 开始。分数是**整小节**的进度，省略时取小节起点。在 4/4 中 `"1/4"` 是第 2 拍，`"3/8"` 是第 2 拍后半拍。写键头尾均用小节和分拍。Hold 必须有 `until`，尾点可以等于头点。
+- 默认面和键型是 `front` 和 `tap`。左右面在 PAD 区使用 Tap 或 Hold，在 MIXER 区使用 Chain，在 MULTI 区可混用。给已有音符换面时，可以用 `side` 命令的 `keepVisualWidth: true` 保持视觉宽度。
+- `position` 是中心。支持 `[-1.0, 6.0]`，推荐 `[0.0, 5.0]`，优先 `[0.5, 4.5]`。新写音符按 0.1 分度选值。DyNode 自动换算实机 XML 的左边缘坐标。
+- `width` 是各面的原生全宽。支持 `[0.05, 10.00]`，推荐 `[0.50, 6.00]`，分度 0.05。侧面用正面两倍的 `width` 得到相同视觉和游玩宽度。省略时正面用 1.00，侧面用 2.00。
+- 五档经验值以正面为基准，写到侧面时乘以 2。米粒 0.40、0.50，小键 0.75、0.80、0.90，正常 1.00、1.20，宽键 1.50、1.60、2.00，超宽 3.00、4.00、5.00。
