@@ -5,7 +5,7 @@ description: 用 DyNode MCP 从本地音频创作 Dynamix 或 Dynamite 谱面，
 
 # 用 DyNode MCP 制谱
 
-使用当前会话发现的 `dynode_*` 工具。文件参数用 DyNode 所在机器的绝对路径。安装配置与完整命令说明见 [dynode-mcp 使用指南](https://github.com/Jerry-1031/dynode-mcp#readme)。
+使用当前会话发现的 `dynode_*` 工具。文件参数用 DyNode 所在机器的绝对路径。安装配置与完整命令说明见 [dynode-mcp 使用指南](../../../README.md)。
 
 1. 只有音频时调用 `dynode_create_chart`，例如 `{"title":"曲名","audioPath":"C:/charts/song.ogg","bpm":150}`。已有谱面时调用 `dynode_open_chart` 并传 `path`。`.dyn` 直接打开，`.xml` 和 `.dy` 导入为可编辑项目。可用 `audioPath` 指定参考音频。
 2. 调用 `dynode_get_chart` 核对音频、Timing 和分区。未知 BPM 时先确认节拍与首拍；120 BPM、4/4、0 ms 是新建默认值。可用 `dynode_edit_timing` 指定 BPM、拍号和音频偏移。有与音频匹配的 osu! 谱面时，传 `{"path":"C:/charts/reference.osu"}` 给 `dynode_import_osu`。默认只导入 Timing，采音时可参考原谱物件。需要将物件也追加到当前谱面时才传 `importHitObjects: true`。拿到 `.osz` 时先解压，并按所选 `.osu` 的 `AudioFilename` 找音频。
