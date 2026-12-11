@@ -5,7 +5,7 @@ DyNode MCP 让 agent 用小节和分拍直接制谱。服务器通过本机 stdi
 ## 启动
 
 1. 准备带 MCP 桥接的 Windows 版 DyNode，并保留可执行文件旁的游戏数据和扩展。已有可用构建可以直接沿用。自行构建时使用 [Jerry-1031/DyNode](https://github.com/Jerry-1031/DyNode)。
-2. 安装 Node.js 22 或更新版本。克隆本仓库，在仓库根目录运行 `npm ci --omit=dev` 安装运行依赖。仓库已包含编译好的 `dist/index.js` 及其配套模块。
+2. 安装 Node.js 22 或更新版本。克隆本仓库，在仓库根目录运行 `npm ci --omit=dev` 安装运行依赖。仓库已包含编译好的 `dist/index.js` 及其配套模块。如果源码包没有 `dist/`，Windows 用户可运行根目录的 `build.bat`，它会按锁定版本安装依赖、从 `src/` 编译，并清理开发依赖、保留 MCP 运行所需的依赖。其他系统先运行 `npm ci`、`npm run build`，然后运行 `npm prune --omit=dev`。
 3. 将下列 TOML 加入 Codex 的 MCP 配置，填写本机绝对路径并重新连接。其他 MCP 客户端使用同一条 stdio 启动命令和环境变量。
 
 ```toml
@@ -21,6 +21,10 @@ DYNODE_EXECUTABLE = "C:/path/to/built/DyNode.exe"
 
 频谱和音频属性工具另需 FFmpeg 与 FFprobe。可把它们加到 PATH，或分别设置 `DYNODE_FFMPEG` 和 `DYNODE_FFPROBE`。传入音频文件路径时，这两个工具可以独立于编辑器运行。
 
+仓库自带 DynaChartView v1.3.1 的 Windows x64 静态版，位于 `vendor/DynaChartView/windows-x64-static/`。Windows 上默认直接使用它，无需另行下载或配置。其他平台可在 PATH 中安装 DynaChartView，或设置 `DYNACHARTVIEW_EXECUTABLE` 为适合本机的可执行文件路径。此环境变量也可用于覆盖 Windows 自带版本。预览会从 DyNode 导出 F6 Dynamaker 格式 XML，再按选区裁切到 MCP 临时目录中渲染，不改动当前谱面或已保存文件。第三方程序按其随附的 MIT 许可证分发。
+
+DyNode 的 F5 XML 仅包含首个 BPM，后续 Timing 通过小数拍坐标表达，适用于 Dynamite 实机。F6 XML 保留多段 BPM 与原生 Timing，仅供 Dynamaker-modified 读取。MCP 的 `dynode_export_chart` 对应 F5 实机谱导出；预览内部使用 F6，不要将预览的临时 XML 当作实机谱发布。
+
 每个 MCP 连接有自己的编辑器窗口，同一连接的工具操作该窗口中的活跃项目。切换项目时，`replaceCurrent: true` 表示允许替换当前项目。会话中的谱面改动要显式保存。保存到已有文件需要 `overwrite: true`，此时 DyNode 仍会使用原生备份机制。MCP 保存的项目引用本地媒体路径，移动工程时请一并处理媒体路径。结束会话前先保存。
 
 在 Codex 中打开本仓库即可载入制谱 Skill。也可以把整个 `.agents/skills/dynode-charting` 目录复制到制谱工作区的 `.agents/skills/`，或放到用户目录的 `.agents/skills/` 供多个工作区使用。[制谱 Skill](.agents/skills/dynode-charting/SKILL.md)
@@ -32,7 +36,9 @@ DYNODE_EXECUTABLE = "C:/path/to/built/DyNode.exe"
 3. **批量写音符**。用 `dynode_add_notes` 传下面这样的参数。默认面和键型为正面和 Tap。省略宽度时，正面用 1.00，左右面用 2.00。
 4. **复查并保存**。用 `dynode_list_notes` 按面和小节范围查询。下页将返回的 `nextOffset` 传作 `offset`。用当前打开谱面的 ID 调用 `dynode_update_notes`、`dynode_delete_notes` 或 `dynode_run_command`。用 `dynode_save_chart` 保存可继续编辑的工程，例如 `{"path":"C:/charts/song-edited.dyn"}`。需要实机谱时，再用 `dynode_export_chart` 向另一个 `.xml` 路径导出。
 
-用户如果同时给了参考音频和 osu! / osu!mania 谱面，先用参考音频建谱，再用 `dynode_import_osu` 导入 Timing，采音时可以参考原谱物件。
+查看整体排布时调用 `dynode_preview_chart` 返回 DynaChartView PNG。提供 `from` / `to` 小节坐标，或 `startMs` / `endMs` 音频毫秒区间，查看局部；省略范围时预览开头最多 8 小节。模型可听音频时调用 `dynode_preview_audio`，无范围则返回原始音频，有范围则通过 FFmpeg 返回不超过 60 秒的 WAV。音频区间也可用小节坐标；若模型或 MCP 客户端不支持音频内容块，请使用频谱图辅助采音。
+
+用户如果同时给了参考音频和 osu! / osu!mania 谱面，先用参考音频建谱，再用 `dynode_import_osu` 导入 Timing，采音时可以参考原谱物件。创作时可用谱面预览查看排键，用音频预览或频谱图核对采音。
 
 ```json
 {
@@ -113,7 +119,7 @@ DYNODE_EXECUTABLE = "C:/path/to/built/DyNode.exe"
 
 - 在仓库根目录运行 `npm ci` 安装开发依赖。修改 `src/` 后运行 `npm run build`，将更新的 `dist/` 与对应源码一起提交。
 - `npm run smoke -- --audio-only` 使用已知 440 Hz 的测试音验证协议、PNG 和峰值频率。
-- 设置编辑器启动变量后运行 `npm run smoke`，会另外检查建谱、Timing、批量改键、命令、撤销、原生保存和 XML 回读。输出文件位于脚本打印的临时目录。
+- 设置编辑器启动变量后运行 `npm run smoke`，会另外检查建谱、Timing、批量改键、命令、撤销、原生保存和 XML 回读。Windows 会自动用仓库自带 DynaChartView 验证选段预览图、变速对齐和跨范围 Hold。其他平台设置 `DYNACHARTVIEW_EXECUTABLE` 后也会执行这项检查。输出文件位于脚本打印的临时目录。
 - [evaluation.xml](evaluation.xml) 可用于检查 agent 在打开冒烟测试生成的 `评估谱面.dyn` 后，能否单靠 MCP 的只读工具回答谱面和音频问题。
 
 ## 待与社区协商的创作指南

@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { readFile, stat } from "node:fs/promises";
+import { extname } from "node:path";
 import { errorCode, localFile } from "./editor.js";
 import { renderSpectrum } from "./spectrum.js";
 
@@ -16,7 +18,8 @@ async function run(program: string, args: string[], signal?: AbortSignal): Promi
   } catch (error) {
     if (signal?.aborted) signal.throwIfAborted();
     if (errorCode(error) === "ENOENT") {
-      throw new Error("Install FFmpeg (including ffprobe) or set DYNODE_FFMPEG and DYNODE_FFPROBE to their executable paths.");
+      const name = program === ffprobe ? "ffprobe" : "ffmpeg";
+      throw new Error(`Install ${name} or set DYNODE_${name.toUpperCase()} to its executable path.`);
     }
     const details = (error as { stderr?: Buffer }).stderr?.toString().trim().slice(-1000);
     throw new Error(details ? `Audio analysis failed: ${details}` : "Audio analysis failed or timed out. Try a shorter excerpt.");
@@ -38,6 +41,53 @@ export async function audioInfo(file: string, signal?: AbortSignal) {
     path, durationMs: Number.isFinite(duration) && duration > 0 ? duration * 1000 : null,
     sampleRateHz: Number(stream.sample_rate), channels: Number(stream.channels), codec: stream.codec_name as string,
   };
+}
+
+export async function audioPreview(file: string, range: { startMs: number; endMs: number } | undefined, signal?: AbortSignal) {
+  const path = await localFile(file);
+  if (!range) {
+    const mimeTypeByExtension: Record<string, string> = {
+      ".aac": "audio/aac", ".flac": "audio/flac", ".m4a": "audio/mp4",
+      ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".opus": "audio/ogg",
+      ".wav": "audio/wav",
+    };
+    const mimeType = mimeTypeByExtension[extname(path).toLowerCase()];
+    if (!mimeType) throw new Error("For full-track playback, use WAV, MP3, AAC, M4A, OGG, Opus, or FLAC audio.");
+    const fileInfo = await stat(path);
+    if (fileInfo.size > 24 * 1024 * 1024) throw new Error("The full audio file exceeds 24 MiB. Request a shorter range to return a WAV excerpt.");
+    const data = await readFile(path, { signal });
+    if (!data.length) throw new Error("The source audio file is empty.");
+    return { data, mimeType, startMs: 0, endMs: null };
+  }
+
+  const startMs = Math.max(0, range.startMs);
+  const durationMs = range.endMs - startMs;
+  if (durationMs <= 0 || durationMs > 60_000) throw new Error("Choose a positive audio interval at most 60 seconds long.");
+  const sampleRate = 24_000;
+  const channels = 2;
+  const blockAlign = channels * 2;
+  const byteRate = sampleRate * blockAlign;
+  const pcm = await run(ffmpeg, [
+    "-hide_banner", "-v", "error", "-nostdin", "-protocol_whitelist", "file",
+    "-ss", (startMs / 1000).toFixed(9), "-i", path, "-t", (durationMs / 1000).toFixed(9),
+    "-map", "0:a:0", "-vn", "-ac", String(channels), "-ar", String(sampleRate), "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1",
+  ], signal);
+  if (!pcm.length) throw new Error("The selected interval contains no audio samples.");
+  // A WAV sent through a pipe needs explicit chunk sizes for clients to decode it.
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(pcm.length + 36, 4);
+  header.write("WAVEfmt ", 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(pcm.length, 40);
+  return { data: Buffer.concat([header, pcm]), mimeType: "audio/wav", startMs, endMs: startMs + pcm.length * 1000 / byteRate };
 }
 
 export const spectrumResolution = { transients: 1024, balanced: 2048, frequency: 8192 } as const;

@@ -2,8 +2,9 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { extname } from "node:path";
 import * as z from "zod/v4";
-import { audioInfo, spectrogram } from "./audio.js";
+import { audioInfo, audioPreview, spectrogram } from "./audio.js";
 import { Editor, localFile, outputFile } from "./editor.js";
+import { locateRange, locatedRange, renderChartPreview } from "./preview.js";
 const version = "0.1.0";
 const path = z.string().min(1).max(4096).describe("Absolute path on the same machine as DyNode.");
 const face = z.enum(["front", "left", "right"]);
@@ -81,6 +82,29 @@ function bar(value) {
         throw new Error("A fraction must be less than 1. Use the next bar for its downbeat.");
     return value.bar + fraction;
 }
+const previewRange = {
+    from: beat.optional().describe("Inclusive start position as a 1-based bar and optional fraction."),
+    to: beat.optional().describe("Exclusive end position as a 1-based bar and optional fraction."),
+    startMs: z.number().min(0).max(36_000_000).optional().describe("Inclusive start time in the audio."),
+    endMs: z.number().positive().max(36_000_000).optional().describe("Exclusive end time in the audio."),
+};
+function readPreviewRange(range) {
+    const { startMs, endMs } = range;
+    const from = bar(range.from), to = bar(range.to);
+    if (from !== undefined || to !== undefined) {
+        if (startMs !== undefined || endMs !== undefined)
+            throw new Error("Choose either from/to or startMs/endMs.");
+        if (from === undefined || to === undefined || to <= from)
+            throw new Error("Provide both from and to, with to later than from.");
+        return { from, to };
+    }
+    if (startMs === undefined && endMs === undefined)
+        return undefined;
+    if (startMs === undefined || endMs === undefined || endMs <= startMs) {
+        throw new Error("Provide both startMs and endMs, with endMs later than startMs.");
+    }
+    return { startMs, endMs };
+}
 function unique(values) {
     if (new Set(values).size !== values.length)
         throw new Error("Each note ID may appear only once in a batch.");
@@ -139,6 +163,8 @@ function createServer() {
             "On side faces, choose Tap or Hold for PAD, Chain for MIXER, and any supported note type for MULTI.",
             "Read note IDs with dynode_list_notes before updating or running selection commands. Re-read after opening another chart.",
             "Use dynode_spectrogram for audio cues and dynode_locate to convert them to an at value for note writing. Review notes and explicitly save .dyn for later editing or export XML for play.",
+            "Use dynode_preview_chart to view the active chart as a DynaChartView PNG. Select a range with from/to bars or startMs/endMs.",
+            "Use dynode_preview_audio to return audio the model can listen to. Without a range it returns the source file. With a range it uses FFmpeg to return a WAV excerpt.",
         ].join(" "),
     });
     const readOnly = { readOnlyHint: true, idempotentHint: true, openWorldHint: false };
@@ -228,17 +254,62 @@ function createServer() {
         path, format: z.enum(["dynamix", "dym"]).default("dynamix"), overwrite: z.boolean().default(false),
         fixErrorMs: z.number().min(0).max(100).default(0),
     }), modifies, async (args, signal) => editor.request("export", { ...args, path: await outputFile(args.path, ".xml") }, signal));
-    async function audioPath(file, signal) {
-        if (file)
-            return file;
-        const active = (await editor.request("get", {}, signal)).audioPath;
+    function attachedAudio(active) {
         if (typeof active !== "string" || !active)
             throw new Error("Attach audio to the chart or pass its absolute audioPath.");
         return active;
     }
+    async function audioPath(file, signal) {
+        return file ?? attachedAudio((await editor.request("get", {}, signal)).audioPath);
+    }
     tool("audio_info", "Read audio properties", "Read the sample rate, channel count, duration and audio codec from FFprobe. With no path, use the current chart's attached audio.", z.strictObject({
         audioPath: path.optional(),
     }), readOnly, async (args, signal) => audioInfo(await audioPath(args.audioPath, signal), signal));
+    server.registerTool("dynode_preview_chart", {
+        title: "Preview chart as an image",
+        description: "Render the active chart, including unsaved edits, as a DynaChartView PNG. Use from/to (bars and optional fractions) or startMs/endMs to select a range up to 32 exported bars. Omit the range to preview up to the first eight exported bars. Requires DynaChartView on PATH or DYNACHARTVIEW_EXECUTABLE.",
+        inputSchema: z.strictObject(previewRange),
+        annotations: readOnly,
+        outputSchema,
+    }, async (args, ctx) => {
+        const { png, data } = await renderChartPreview(editor, readPreviewRange(args), ctx.mcpReq.signal);
+        const result = json(data);
+        return { ...result, content: [...result.content, { type: "image", mimeType: "image/png", data: png.toString("base64") }] };
+    });
+    server.registerTool("dynode_preview_audio", {
+        title: "Preview audio for listening",
+        description: "Return MCP audio content for an audio-capable client and model. With no range, return the original audio file up to 24 MiB. Select from/to bars or startMs/endMs for a 24 kHz stereo WAV excerpt up to 60 seconds using FFmpeg. Omit audioPath to use the active chart's audio.",
+        inputSchema: z.strictObject({ audioPath: path.optional(), ...previewRange }),
+        annotations: readOnly,
+        outputSchema,
+    }, async (args, ctx) => {
+        const signal = ctx.mcpReq.signal;
+        const { audioPath: file, ...rangeArgs } = args;
+        const range = readPreviewRange(rangeArgs);
+        let selected = range && "startMs" in range ? range : undefined;
+        let source = file;
+        if (range && "from" in range) {
+            const locate = locateRange(range);
+            if (source) {
+                selected = locatedRange(await editor.request(locate.action, locate.args, signal));
+            }
+            else {
+                const [located, chart] = await editor.requestSequence([locate, { action: "get", args: {} }], signal);
+                selected = locatedRange(located);
+                source = attachedAudio(chart.audioPath);
+            }
+        }
+        const preview = await audioPreview(await audioPath(source, signal), selected, signal);
+        const data = {
+            startMs: preview.startMs,
+            endMs: preview.endMs,
+            mimeType: preview.mimeType,
+            audioBytes: preview.data.length,
+            convertedToWav: selected !== undefined,
+        };
+        const result = json(data);
+        return { ...result, content: [...result.content, { type: "audio", mimeType: preview.mimeType, data: preview.data.toString("base64") }] };
+    });
     server.registerTool("dynode_spectrogram", {
         title: "View audio spectrogram",
         description: "Render a local audio excerpt and frequency band as a PNG spectrogram. For a close look at 1:00–1:03 below 700 Hz, use startMs:60000, endMs:63000, lowHz:30, highHz:700. The axes show absolute audio seconds and logarithmic frequency. Use transients for attacks or frequency to separate nearby frequencies.",

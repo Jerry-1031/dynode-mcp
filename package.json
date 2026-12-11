@@ -15,6 +15,7 @@
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",
     "@napi-rs/canvas": "^1.2.1",
+    "fast-xml-parser": "^5.12.1",
     "fft.js": "^4.0.4",
     "zod": "^4.2.0"
   },

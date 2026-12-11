@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +9,9 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 
 const temp = await mkdtemp(join(tmpdir(), "dynode-mcp-smoke-"));
+const bundledRenderer = fileURLToPath(new URL("../vendor/DynaChartView/windows-x64-static/DynaChartView.exe", import.meta.url));
+const hasRenderer = Boolean(process.env.DYNACHARTVIEW_EXECUTABLE)
+  || (process.platform === "win32" && existsSync(bundledRenderer));
 const audioPath = join(temp, "测试音频.wav");
 const projectPath = join(temp, "测试谱面.dyn");
 const xmlPath = join(temp, "测试谱面.xml");
@@ -52,7 +56,7 @@ async function run(name, args) {
 try {
   await client.connect(transport);
   const list = await client.listTools();
-  assert.equal(list.tools.length, 17);
+  assert.equal(list.tools.length, 19);
   assert.ok(list.tools.every(tool => tool.inputSchema.type === "object"));
   const spectrum = await call("spectrogram", { audioPath, startMs: 750, endMs: 1750 });
   assert.equal(spectrum.structuredContent.startMs, 750);
@@ -78,6 +82,20 @@ try {
   assert.equal(detail.structuredContent.highHz, 480);
   assert.equal(detail.structuredContent.endMs, 1750);
   console.log("MCP tool discovery and PNG spectrogram passed.");
+  const wholeAudio = await call("preview_audio", { audioPath });
+  assert.deepEqual(Buffer.from(wholeAudio.content.find(block => block.type === "audio").data, "base64"), wave);
+  const clip = await call("preview_audio", { audioPath, startMs: 3500, endMs: 4500 });
+  const sound = clip.content.find(block => block.type === "audio");
+  assert.equal(sound.mimeType, "audio/wav");
+  const wav = Buffer.from(sound.data, "base64");
+  assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+  assert.equal(wav.readUInt32LE(4), wav.length - 8);
+  assert.equal(wav.readUInt32LE(40), 48000);
+  assert.equal(clip.structuredContent.endMs, 4000);
+  await writeFile(join(temp, "audio-preview.wav"), wav);
+  await assert.rejects(run("preview_audio", { audioPath, startMs: 100 }), /both startMs and endMs/);
+  await assert.rejects(run("preview_audio", { audioPath, startMs: 4000, endMs: 5000 }), /no audio samples/);
+  console.log("Original audio and bounded WAV preview passed.");
 
   if (process.argv.includes("--audio-only")) process.exitCode = 0;
   else {
@@ -266,6 +284,46 @@ try {
     await assert.rejects(run("import_osu", { path: inheritedOnly }), /uninherited Timing/);
     assert.deepEqual((await run("get_chart")).timing, imported.timing);
     console.log("osu! Timing replacement, merging, inherited points and osu!mania object conversion passed.");
+
+    await run("create_chart", { title: "Preview & Timing", audioPath, bpm: 120, offsetMs: 100, replaceCurrent: true });
+    await run("edit_timing", { edit: { op: "upsert", offsetMs: 2100, bpm: 150, meter: 3 } });
+    const range = { from: { bar: 2 }, to: { bar: 2, fraction: "1/2" } };
+    const byBar = await call("preview_audio", range);
+    const byTime = await call("preview_audio", { audioPath, startMs: 2100, endMs: 2700 });
+    assert.deepEqual(byBar, byTime);
+    if (hasRenderer) {
+      const empty = await call("preview_chart", range);
+      await run("add_notes", { notes: [
+        { at: { bar: 1, fraction: "3/4" }, until: { bar: 3 }, face: "left", type: "hold", position: 2.5 },
+        { at: { bar: 2, fraction: "1/4" }, face: "right", type: "tap", position: 2.5 },
+        { at: { bar: 2, fraction: "1/2" }, type: "chain", position: 2.5 },
+      ] });
+      const current = await run("list_notes");
+      const chartImage = await call("preview_chart", range);
+      const timeImage = await call("preview_chart", { startMs: 2100, endMs: 2700 });
+      assert.deepEqual(chartImage, timeImage);
+      assert.deepEqual(await run("list_notes"), current);
+      const preview = chartImage.content.find(block => block.type === "image");
+      assert.equal(preview.mimeType, "image/png");
+      const png = Buffer.from(preview.data, "base64");
+      const rendered = await loadImage(png);
+      assert.equal(rendered.height, chartImage.structuredContent.heightPx);
+      assert.ok(rendered.width < 1200 && rendered.height < 500);
+      assert.notEqual(empty.content.find(block => block.type === "image").data, preview.data);
+      const imageCanvas = createCanvas(rendered.width, rendered.height).getContext("2d");
+      imageCanvas.drawImage(rendered, 0, 0);
+      const pixels = imageCanvas.getImageData(0, 0, rendered.width, rendered.height).data;
+      let cyan = 0, red = 0, yellow = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]];
+        if (r < 100 && g > 200 && b > 200) cyan++;
+        if (r > 200 && g < 100 && b < 100) red++;
+        if (r > 150 && g > 150 && b < 160) yellow++;
+      }
+      assert.ok(cyan > 0 && yellow > 0 && red === 0, `Unexpected rendered colors ${{cyan, red, yellow}}`);
+      await writeFile(join(temp, "chart-preview.png"), png);
+      console.log("DynaChartView PNG preview, Timing alignment, crossing Hold and exclusive end passed.");
+    }
   }
 } finally {
   await client.close();

@@ -77,9 +77,17 @@ export class Editor {
   }
 
   request(action: string, args: Data, signal?: AbortSignal): Promise<Data> {
-    const result = this.queue.then(() => {
-      signal?.throwIfAborted();
-      return this.send(action, args, signal);
+    return this.requestSequence([{ action, args }], signal).then(([data]) => data);
+  }
+
+  requestSequence(requests: { action: string; args: Data }[], signal?: AbortSignal): Promise<Data[]> {
+    const result = this.queue.then(async () => {
+      const replies: Data[] = [];
+      for (const { action, args } of requests) {
+        signal?.throwIfAborted();
+        replies.push(await this.send(action, args, signal));
+      }
+      return replies;
     });
     this.queue = result.catch(() => undefined);
     return result;

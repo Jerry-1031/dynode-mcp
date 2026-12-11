@@ -9,9 +9,11 @@ description: 用 DyNode MCP 从本地音频创作 Dynamix 或 Dynamite 谱面，
 
 1. 只有音频时调用 `dynode_create_chart`，例如 `{"title":"曲名","audioPath":"C:/charts/song.ogg","bpm":150}`。已有谱面时调用 `dynode_open_chart` 并传 `path`。`.dyn` 直接打开，`.xml` 和 `.dy` 导入为可编辑项目。可用 `audioPath` 指定参考音频。
 2. 调用 `dynode_get_chart` 核对音频、Timing 和分区。未知 BPM 时先确认节拍与首拍；120 BPM、4/4、0 ms 是新建默认值。可用 `dynode_edit_timing` 指定 BPM、拍号和音频偏移。有与音频匹配的 osu! 谱面时，传 `{"path":"C:/charts/reference.osu"}` 给 `dynode_import_osu`。默认只导入 Timing，采音时可参考原谱物件。需要将物件也追加到当前谱面时才传 `importHitObjects: true`。拿到 `.osz` 时先解压，并按所选 `.osu` 的 `AudioFilename` 找音频。
-3. 需要查看音频时调用 `dynode_spectrogram`。例如 `{"startMs":60000,"endMs":63000,"lowHz":30,"highHz":700,"resolution":"frequency"}` 查看当前音频 1:00–1:03 的低频细节。把图上读到的秒数换成毫秒，给 `dynode_locate` 传 `{"points":[{"timeMs":62000}]}`。用结果的 `at` 对照节拍网格，再选择写入的小节和分拍。
+3. 创作前可用 `dynode_preview_audio` 听参考音频。支持音频内容的 MCP 客户端和模型会收到可播放音频块；传 `startMs` / `endMs`，或 `from` / `to` 小节位置，可听最多 60 秒的 WAV 片段。若客户端不支持音频块，用 `dynode_spectrogram` 观察频谱，例如 `{"startMs":60000,"endMs":63000,"lowHz":30,"highHz":700,"resolution":"frequency"}` 查看 1:00–1:03 的低频细节，再用 `dynode_locate` 对照节拍网格。
 4. 调用 `dynode_add_notes` 分段批量写键。修改已有段落时，先用 `dynode_list_notes` 限定面和 `[from, to)`。存在 `nextOffset` 时传作下页的 `offset`。把当前谱面的 ID 传给 `dynode_update_notes`、`dynode_delete_notes` 或 `dynode_run_command`。重开后重新查询 ID。
-5. 回读修改过的段落，核对面、落点和长条结束位置。用 `dynode_save_chart` 保存可继续编辑的工程，例如 `{"path":"C:/charts/song-edited.dyn"}`。编辑用户提供的谱面时，优先另存为新文件。需要实机谱时再用 `dynode_export_chart` 写入 `.xml`。
+5. 回读修改过的段落，核对面、落点和长条结束位置。可用 `dynode_preview_chart` 查看整体或选定小节 / 音频时间范围的 DynaChartView 图片。用 `dynode_save_chart` 保存可继续编辑的工程，例如 `{"path":"C:/charts/song-edited.dyn"}`。编辑用户提供的谱面时，优先另存为新文件。需要实机谱时再用 `dynode_export_chart` 写入 `.xml`。
+
+`dynode_preview_chart` 内部使用 F6 Dynamaker XML 保留变速以供渲染。`dynode_export_chart` 写出的 F5 XML 才是 Dynamite 实机格式，采用首个 BPM 并用小数拍表示后续 Timing。
 
 ## 写键示例
 
