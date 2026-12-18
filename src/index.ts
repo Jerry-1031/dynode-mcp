@@ -165,6 +165,7 @@ function createServer() {
       "Use dynode_preview_audio to return audio the model can listen to. Without a range it returns the source file. With a range it uses FFmpeg to return a WAV excerpt.",
     ].join(" "),
   });
+  server.server.onclose = () => { void editor.close(); };
   const readOnly = { readOnlyHint: true, idempotentHint: true, openWorldHint: false };
   const modifies = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
   const creates = { ...modifies, destructiveHint: false };
@@ -356,4 +357,9 @@ function createServer() {
   return server;
 }
 
-serveStdio(createServer);
+if (process.argv.includes("--http")) {
+  const { serveHttp } = await import("./http.js");
+  serveHttp(createServer);
+} else {
+  serveStdio(createServer);
+}

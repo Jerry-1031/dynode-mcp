@@ -33,6 +33,14 @@ export class Editor {
     child;
     sequence = 0;
     queue = Promise.resolve();
+    cleanup;
+    async close() {
+        await this.queue;
+        if (this.cleanup) {
+            process.off("exit", this.cleanup);
+            this.cleanup();
+        }
+    }
     async launch() {
         if (this.dir) {
             if (this.child?.exitCode === null && this.child.signalCode === null)
@@ -57,14 +65,15 @@ export class Editor {
             child.on("error", error => console.error(`DyNode: ${error.message}`));
             this.child = child;
             this.dir = dir;
-            process.once("exit", () => {
+            this.cleanup = () => {
                 try {
                     rmSync(dir, { recursive: true, force: true });
                 }
                 catch {
                     // A leftover private temp directory has no effect on other sessions.
                 }
-            });
+            };
+            process.once("exit", this.cleanup);
             child.unref();
             return dir;
         }

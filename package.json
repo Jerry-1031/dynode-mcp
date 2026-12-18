@@ -13,6 +13,7 @@
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/node": "2.1.1",
     "@modelcontextprotocol/server": "^2.4.0",
     "@napi-rs/canvas": "^1.2.1",
     "fast-xml-parser": "^5.12.1",

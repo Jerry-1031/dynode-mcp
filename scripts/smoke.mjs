@@ -4,7 +4,10 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 
@@ -37,9 +40,43 @@ for (let i = 0; i < sampleRate * 4; i++) {
 await writeFile(audioPath, wave);
 
 const client = new Client({ name: "dynode-mcp-smoke", version: "0.1.0" });
-const transport = new StdioClientTransport({
+const entry = fileURLToPath(new URL("../dist/index.js", import.meta.url));
+let child;
+async function startHttp() {
+  const token = randomBytes(32).toString("hex");
+  child = spawn(process.execPath, [entry, "--http"], {
+    env: { ...process.env, DYNODE_HTTP_TOKEN: token, DYNODE_HTTP_HOST: "127.0.0.1", DYNODE_HTTP_PORT: "0" },
+    windowsHide: true,
+  });
+  const [line] = await once(child.stderr, "data", { signal: AbortSignal.timeout(10000) });
+  const match = /127\.0\.0\.1:\d+\/mcp/.exec(line.toString());
+  assert.ok(match, line.toString());
+  child.stderr.pipe(process.stderr);
+  const url = new URL(`http://${match[0]}`);
+  const headers = { Authorization: `Bearer ${token}` };
+  assert.equal((await fetch(url)).status, 401);
+  assert.equal((await fetch(url, { headers: { ...headers, Origin: "https://example.org" } })).status, 403);
+  const connect = () => new StreamableHTTPClientTransport(url, { requestInit: { headers } });
+  const first = connect();
+  await client.connect(first);
+  assert.ok(first.sessionId);
+  const other = new Client({ name: "second-client", version: "1" });
+  const second = connect();
+  try {
+    await other.connect(second);
+    const id = second.sessionId;
+    assert.ok(id && id !== first.sessionId);
+    await second.terminateSession();
+    assert.equal((await fetch(url, { headers: { ...headers, "Mcp-Session-Id": id } })).status, 404);
+  } finally {
+    await other.close();
+  }
+  return first;
+}
+
+const stdio = new StdioClientTransport({
   command: process.execPath,
-  args: [fileURLToPath(new URL("../dist/index.js", import.meta.url))],
+  args: [entry],
   env: Object.fromEntries(Object.entries(process.env).filter(([, value]) => value !== undefined)),
   stderr: "inherit",
 });
@@ -54,7 +91,8 @@ async function run(name, args) {
 }
 
 try {
-  await client.connect(transport);
+  const http = process.argv.includes("--http") ? await startHttp() : undefined;
+  if (!http) await client.connect(stdio);
   const list = await client.listTools();
   assert.equal(list.tools.length, 19);
   assert.ok(list.tools.every(tool => tool.inputSchema.type === "object"));
@@ -325,7 +363,12 @@ try {
       console.log("DynaChartView PNG preview, Timing alignment, crossing Hold and exclusive end passed.");
     }
   }
+  await http?.terminateSession();
 } finally {
-  await client.close();
+  try {
+    await client.close();
+  } finally {
+    child?.kill();
+  }
   console.log(`Smoke test files: ${temp}`);
 }

@@ -1,6 +1,6 @@
 # DyNode MCP
 
-DyNode MCP 让 agent 用小节和分拍直接制谱。服务器通过本机 stdio 接入 MCP 客户端，第一次调用谱面工具时启动一个独立的 DyNode 编辑器窗口。制谱、撤销、DYN 读写和 XML 导出由编辑器处理。本项目使用 GPT 6.2 Sol 开发。
+DyNode MCP 让 agent 用小节和分拍直接制谱。服务器默认通过本机 stdio 接入 MCP 客户端，也支持 Streamable HTTP。第一次调用谱面工具时启动一个独立的 DyNode 编辑器窗口。制谱、撤销、DYN 读写和 XML 导出由编辑器处理。本项目使用 GPT 6.2 Sol 开发。
 
 ## 启动
 
@@ -104,6 +104,32 @@ DYNODE_EXECUTABLE = "C:/path/to/built/DyNode.exe"
 
 横轴是音频的绝对秒数，纵轴是对数频率，颜色对应 dBFS。看鼓点或短促起音时用 `transients`，它使用约 43 ms 的窗。看靠得很近的频带时用 `frequency`，它使用约 341 ms 的窗。默认的 `balanced` 使用约 85 ms 的窗。缩小时间和频率范围后，图的绘制区域保持同样的尺寸。
 
+## 使用 HTTP 连接
+
+若 Agent 运行在 Docker 中，则需要使用 HTTP 链接。现在已经支持通过 HTTP 连接。让 DyNode 和 MCP 服务都在 Windows 宿主机上运行。用 PowerShell 在仓库根目录生成令牌，启动前将同一个 `DYNODE_HTTP_TOKEN` 传给可信的 agent 容器（例如在当前终端用 `docker run -e DYNODE_HTTP_TOKEN ...` 启动容器）。
+
+```powershell
+$env:DYNODE_EXECUTABLE = "C:/path/to/built/DyNode.exe"
+$env:DYNODE_HTTP_TOKEN = node -p "require('node:crypto').randomBytes(32).toString('hex')"
+# 在这里将令牌传入容器。使用已有密钥时可跳过上面的随机生成步骤。
+$env:DYNODE_HTTP_HOST = "0.0.0.0"
+node dist/index.js --http
+```
+
+默认监听 `127.0.0.1:8787`，端口可用 `DYNODE_HTTP_PORT` 修改。`0.0.0.0` 会监听所有 IPv4 网卡，请用防火墙限制访问范围，或指定仅容器可达的宿主机地址。HTTP 明文传输，令牌持有者能通过工具读写宿主机文件。仅在可信网络内使用，不要将端口暴露到公网。HTTP 模式要求至少 32 字符的随机令牌，拒绝带 Origin 的浏览器请求。
+
+使用 [Docker Desktop 的宿主机地址](https://docs.docker.com/desktop/features/networking/networking-how-tos/) 时，容器内的 [Codex 配置](https://developers.openai.com/codex/mcp/) 使用下面这段替换原来的 stdio 配置。
+
+```toml
+[mcp_servers.dynode]
+url = "http://host.docker.internal:8787/mcp"
+bearer_token_env_var = "DYNODE_HTTP_TOKEN"
+```
+
+其他客户端使用 Streamable HTTP，随每次请求发送 `Authorization: Bearer <令牌>`，初始化后沿用服务端返回的 `Mcp-Session-Id`。每个会话独立维护谱面，发送 DELETE 或约一小时无请求后会话结束，请及时保存。
+
+工具参数使用 **Windows 宿主机绝对路径**。例如把 `C:/charts` 挂载到容器的 `/charts` 后，给工具传 `C:/charts/song.ogg`。仅存在于容器内的文件需要先放到共享目录。
+
 ## 开发备注
 
 对本项目，如果源码包没有 `dist/`，Windows 用户可运行根目录的 `build.bat`，它会按锁定版本安装依赖、从 `src/` 编译，并清理开发依赖、保留 MCP 运行所需的依赖。其他系统先运行 `npm ci`、`npm run build`，然后运行 `npm prune --omit=dev`。
@@ -124,6 +150,7 @@ DyNode 的 F5 XML 仅包含首个 BPM，后续 Timing 通过小数拍坐标表�
 
 - 在仓库根目录运行 `npm ci` 安装开发依赖。修改 `src/` 后运行 `npm run build`，将更新的 `dist/` 与对应源码一起提交。
 - `npm run smoke -- --audio-only` 使用已知 440 Hz 的测试音验证协议、PNG 和峰值频率。
+- `npm run smoke -- --http --audio-only` 在随机本机端口验证 HTTP 鉴权、会话创建与删除、工具发现和音频。去掉 `--audio-only` 可通过 HTTP 运行完整编辑器测试。
 - 设置编辑器启动变量后运行 `npm run smoke`，会另外检查建谱、Timing、批量改键、命令、撤销、原生保存和 XML 回读。Windows 会自动用仓库自带 DynaChartView 验证选段预览图、变速对齐和跨范围 Hold。其他平台设置 `DYNACHARTVIEW_EXECUTABLE` 后也会执行这项检查。输出文件位于脚本打印的临时目录。
 - [evaluation.xml](evaluation.xml) 可用于检查 agent 在打开冒烟测试生成的 `评估谱面.dyn` 后，能否单靠 MCP 的只读工具回答谱面和音频问题。
 
