@@ -1,3 +1,5 @@
+// Load before editor, audio and preview capture their settings at module initialization.
+import "./env.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { extname } from "node:path";

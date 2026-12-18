@@ -18,6 +18,22 @@ args = ["C:/path/to/dynode-mcp/dist/index.js"]
 DYNODE_EXECUTABLE = "C:/path/to/built/DyNode.exe"
 ```
 
+### 用 .env 保存启动配置（可选）
+
+在仓库根目录运行 `Copy-Item .env.example .env`，编辑 `.env` 并重启服务。stdio 和 HTTP 都会自动读取与 `package.json` 同目录的 `.env`，启动时的工作目录不影响读取。系统、终端或 MCP 客户端已经设置的环境变量优先。没有 `.env` 时仍可按原方式启动。
+
+```dotenv
+DYNODE_EXECUTABLE="D:/DyNode_MCP/DyNode.exe"
+DYNODE_HTTP_TOKEN=
+DYNODE_HTTP_HOST=127.0.0.1
+DYNODE_HTTP_PORT=8787
+```
+
+- **stdio** 只需填写 `DYNODE_EXECUTABLE`，可以省略上面 TOML 中的 `[mcp_servers.dynode.env]` 配置段。
+- **HTTP** 运行 `node -p "require('node:crypto').randomBytes(32).toString('hex')"`，把生成的令牌填到 `DYNODE_HTTP_TOKEN=` 后，再运行 `node dist/index.js --http`。客户端需单独配置同一个令牌。使用 Docker 时按下文调整监听地址，客户端 URL 中的端口也要与配置一致。
+
+Git 已忽略 `.env`，请勿分享此文件或将真实令牌写入 `.env.example`。
+
 ## Agent 的写谱流程
 
 1. **建谱或开谱**。只有音频时，用 `dynode_create_chart`，例如 `{"title":"曲名","audioPath":"C:/charts/song.ogg","bpm":150}`。已有谱面时，用 `dynode_open_chart` 传 `path`，供编辑的原生工程是 `.dyn`，实机 `.xml` 或旧版 `.dy` 会导入为工程。音频缺失或指向错误时可同时传 `audioPath`。
@@ -106,7 +122,7 @@ DYNODE_EXECUTABLE = "C:/path/to/built/DyNode.exe"
 
 ## 使用 HTTP 连接
 
-若 Agent 运行在 Docker 中，则需要使用 HTTP 链接。现在已经支持通过 HTTP 连接。让 DyNode 和 MCP 服务都在 Windows 宿主机上运行。用 PowerShell 在仓库根目录生成令牌，启动前将同一个 `DYNODE_HTTP_TOKEN` 传给可信的 agent 容器（例如在当前终端用 `docker run -e DYNODE_HTTP_TOKEN ...` 启动容器）。
+若 Agent 运行在 Docker 中，让 DyNode 和 MCP 服务都在 Windows 宿主机上运行。可以使用上面的 `.env` 配置，也可以在仓库根目录用 PowerShell 临时设置环境变量。启动前将同一个 `DYNODE_HTTP_TOKEN` 传给可信的 agent 容器（例如在设置了环境变量的终端用 `docker run -e DYNODE_HTTP_TOKEN ...` 启动容器）。
 
 ```powershell
 $env:DYNODE_EXECUTABLE = "C:/path/to/built/DyNode.exe"
