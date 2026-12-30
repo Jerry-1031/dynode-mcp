@@ -39,6 +39,11 @@ async function wait(jobId) {
     const job = await run("dynaria_status", { jobId });
     if (job.status !== "running") {
       assert.equal(job.status, "completed", job.error);
+      if (job.kind !== "generate") {
+        assert.ok(job.analysis);
+        console.log(job.kind, job.analysis);
+        return job;
+      }
       assert.ok(job.edit.added > 0);
       console.log(job.status, job.edit, job.elapsedSeconds, { cache: job.cacheHit, model: job.modelHit });
       return job;
@@ -56,6 +61,56 @@ try {
   const opened = await run("open_chart", { path });
   assert.ok(opened.audioPath && opened.timing.length);
   const original = await selected();
+  const context = await run("get_context", { from, to });
+  console.log("Context", context.statistics);
+  assert.equal(context.statistics.notes, original.length);
+  assert.ok(context.statistics.crossingHolds >= 0);
+  const env = await run("dynaria_environment");
+  console.log("Environment", env);
+  assert.ok(env.cacheWritable);
+  const before = await run("dynaria_cache_info");
+  console.log("Initial cache", before);
+  assert.deepEqual((await run("get_context", { from, to })).dynaria.lastCacheCheck, before);
+  if (!before.midiReady) await assert.rejects(run("dynaria_get_midi", { from, to }), /prepare_audio/);
+  const probe = await run("dynaria_estimate_timing", { bpmOnly: true });
+  await assert.rejects(run("dynaria_release"), /current Dynaria job/);
+  assert.equal((await run("dynaria_cancel", { jobId: probe.jobId })).status, "cancelled");
+  const pending = await run("dynaria_prepare_audio", { enable_midi: true });
+  const prepared = await wait(pending.jobId);
+  assert.equal(prepared.analysis.cacheHit, before.featuresReady);
+  const ready = await run("dynaria_cache_info");
+  assert.ok(ready.featuresReady && ready.midiReady && ready.stems.length === 4);
+  assert.equal((await run("dynaria_status", { jobId: pending.jobId })).status, "completed");
+  for (const stem of ready.stems) {
+    const result = await client.callTool({ name: "dynode_dynaria_preview_stem",
+      arguments: { stem, from, to: Math.min(to, from + 1) } });
+    assert.ok(!result.isError, result.content[0].text);
+    const block = result.content.find(b => b.type === "audio");
+    assert.equal(block.mimeType, "audio/wav");
+    const wav = Buffer.from(block.data, "base64");
+    assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+    assert.equal(wav.readUInt32LE(40), wav.length - 44);
+    console.log("Stem", stem, wav.length);
+  }
+  const midi = await run("dynaria_get_midi", { from, to, limit: 5 });
+  assert.ok(midi.events.every(e => e.startMs >= context.statistics.startMs && e.startMs < context.statistics.endMs
+    && e.endMs > e.startMs && e.pitch >= 0 && e.pitch <= 127));
+  if (midi.nextOffset != null) {
+    const next = await run("dynaria_get_midi", { fromMs: context.statistics.startMs,
+      toMs: context.statistics.endMs, offset: midi.nextOffset, limit: 5 });
+    assert.equal(next.total, midi.total);
+    assert.ok(next.events[0].startMs >= midi.events.at(-1).startMs);
+  }
+  console.log("MIDI events", midi.total);
+  const estimate = await wait((await run("dynaria_estimate_timing")).jobId);
+  assert.ok(estimate.analysis.bpm > 0 && Number.isFinite(estimate.analysis.phaseMs));
+  assert.equal(estimate.analysis.applied, false);
+  if (opened.timing[0].bpm >= 30 && opened.timing[0].bpm <= 500)
+    assert.equal(estimate.analysis.projectGrid.bpm, opened.timing[0].bpm);
+  assert.deepEqual((await run("get_chart")).timing, opened.timing);
+  assert.deepEqual(await selected(), original);
+  assert.ok((await run("dynaria_release")).released);
+  console.log("PASS analysis, four previews, MIDI, unchanged Timing and notes.");
   const options = { difficulty: 14.5, model: "giga", enable_midi: true, triple_bias: -0.1 };
   const job = await run("dynaria_generate", { from, to, options });
   const { startMs: fromMs, endMs: toMs } = job.range;

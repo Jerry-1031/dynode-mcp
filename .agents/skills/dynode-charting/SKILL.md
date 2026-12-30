@@ -7,6 +7,8 @@ description: 用 DyNode MCP 从本地音频创作 Dynamix 或 Dynamite 谱面，
 
 使用当前会话发现的 `dynode_*` 工具。文件参数用 DyNode 所在机器的绝对路径。安装配置与完整命令说明见 [dynode-mcp 使用指南](../../../README.md)。
 
+在目标工程内用 `dynode_get_context` 比较当前选段、前后段的密度、分面、同时押和跨界 Hold。需要音乐证据时，先查 `dynode_dynaria_cache_info`。缺少分轨或 MIDI 时，用 `dynode_dynaria_prepare_audio` 准备缓存，按需设置 `enable_midi`。用 `dynode_dynaria_preview_stem` 分别试听鼓、Bass 与旋律轨，用 `dynode_dynaria_get_midi` 分页辅助判断旋律和音长，避免直接照搬转录事件。未知 BPM 可用 `dynode_dynaria_estimate_timing`，只估速度时指定 `bpmOnly: true`。准备与估算都返回任务 ID，用 `dynode_dynaria_status` 等待完成后查看 `analysis`。检查倍速关系和变速点，拍网格相位不能代替首个强拍，避免直接改写工程 Timing。缺少 Dynaria 时可继续使用原始音频、频谱和手工编辑工具。
+
 如果谱师要操作已打开的工程，先读[连接现有窗口与 Dynaria 选段生成](../../../docs/dynaria.md)。用 `dynode_list_sessions` 查找谱师通过 `.mcp start` 开放的窗口，按会话 ID 调用 `dynode_attach`，核对返回的工程、音频和 Timing。此时跳过下面第 1 步。没有匹配窗口或存在歧义时请谱师确认，避免另开副本或猜测目标。断线后先核对改动，主动 `dynode_detach` 后才回到独立模式。
 
 需要用 Dynaria 时，先确定选段、难度和采音目标。调用 `dynode_dynaria_generate`，例如 `{"from":17,"to":25,"options":{"difficulty":14.5,"model":"giga","enable_midi":true}}`。每隔几秒用 `dynode_dynaria_status` 查询返回的 `jobId`，需要中止时用 `dynode_dynaria_cancel`。等待期间不要编辑、保存或断开。完成后回读音符和预览，检查跨界 Hold、跳过数量、密度和手序。若只需修改个别音符，优先按 ID 精修。需要整体重写时可用 `dynode_replace_range` 一次替换选段的三个面，使用绝对音频毫秒。每次成功的整段改写可单独撤销。

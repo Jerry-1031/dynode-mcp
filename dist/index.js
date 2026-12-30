@@ -7,6 +7,7 @@ import * as z from "zod/v4";
 import { audioInfo, audioPreview, spectrogram } from "./audio.js";
 import { Editor, localFile, outputFile } from "./editor.js";
 import { generationOptions, jobRequest, selection, validateSelection } from "./dynaria.js";
+import { chartContext } from "./context.js";
 import { locateRange, locatedRange, renderChartPreview } from "./preview.js";
 const version = "0.1.0";
 const path = z.string().min(1).max(4096).describe("Absolute path on the same machine as DyNode.");
@@ -161,6 +162,7 @@ function createServer() {
             "Otherwise use an independent editor: create from audio with dynode_create_chart or open a local .dyn, .xml, or .dy with dynode_open_chart.",
             "Use dynode_dynaria_generate for asynchronous local AI replacement of a range. Poll dynode_dynaria_status until terminal before editing, detaching or saving. Use dynode_replace_range for an explicit note list. Each successful replacement takes one undo.",
             "Use dynode_get_chart for BPM, meter, region types and audio. If BPM is unknown, verify Timing before writing. The default 120 BPM is a starting value.",
+            "Use dynode_get_context for local density, chords, crossing Holds and nearby sections. For analysis, check dynode_dynaria_cache_info, then dynode_dynaria_prepare_audio or dynode_dynaria_estimate_timing, poll dynode_dynaria_status, and inspect cached stems and MIDI. Beat phase is not the first measure. Never apply guessed Timing automatically.",
             "With matching osu! reference audio and a .osu file, use dynode_import_osu to load Timing into the active chart.",
             "Write notes with dynode_add_notes. Use a one-based bar and fraction of that measure, e.g. {bar:12,fraction:'3/8'}.",
             "Note position is the center and width is the native full width. For the same visual and playable width, a side face takes twice the front value. A new note defaults to 1.00 on front and 2.00 on either side. DyNode handles conversion to XML's left edge.",
@@ -194,8 +196,47 @@ function createServer() {
         validateSelection(args);
         return editor.request("dynaria_submit", args, signal);
     });
-    tool("dynaria_status", "Read generation progress", "Read the current or most recent job by jobId. Status is running, completed, failed or cancelled. On completion inspect edit, elapsedSeconds, modelHit and cacheHit.", jobRequest, readOnly, (args, signal) => editor.request("dynaria_status", args, signal));
-    tool("dynaria_cancel", "Cancel generation", "Cancel the specified job if running. A job that already completed keeps its edit. Inspect status before undoing.", jobRequest, modifies, (args, signal) => editor.request("dynaria_cancel", args, signal));
+    tool("get_context", "Summarize the chart and nearby bars", "Read metadata and Timing, head counts by face/type, average NPS, peak heads in a rolling second, chords (within 1 ms), crossing Holds and up to 128 per-bar summaries. Use [from,to) numeric bars or [fromMs,toMs) in ms. Omit the range for the entire chart. No Python required.", z.strictObject({
+        ...selection, surroundingBars: z.number().int().min(0).max(32).default(4),
+    }), readOnly, async ({ surroundingBars, ...range }, signal) => {
+        if (Object.values(range).some(value => value !== undefined))
+            validateSelection(range);
+        return chartContext(await editor.request("context", { ...range, surroundingBars }, signal));
+    });
+    tool("dynaria_environment", "Check the Dynaria environment", "Check the editor's Python, PyTorch, device, model files and cache write access. May start the local worker. Does not load chart models.", z.strictObject({}), creates, (_, signal) => editor.request("dynaria_query", { kind: "environment" }, signal));
+    tool("dynaria_cache_info", "Inspect the song cache", "Check the active audio's four stems, MERT and optional MIDI cache without recomputing them. If featuresReady is false, call dynode_dynaria_prepare_audio.", z.strictObject({}), readOnly, (_, signal) => editor.request("dynaria_query", { kind: "cache" }, signal));
+    tool("dynaria_prepare_audio", "Prepare stems, MERT and optional MIDI", "Start a full-song analysis job without changing notes or Timing. Reuses the shared cache. Poll dynode_dynaria_status with jobId and inspect analysis on completion.", z.strictObject({
+        enable_midi: z.boolean().default(false).describe("Transcribe other, bass and vocals via Basic Pitch."),
+    }), creates, (options, signal) => editor.request("dynaria_analyze", { kind: "prepare", options }, signal));
+    tool("dynaria_estimate_timing", "Estimate tempo and beat phase", "Estimate one global BPM for the current audio (at least 4 seconds). Default also prepares stems and MERT if missing and estimates beat phase. Poll dynode_dynaria_status for analysis. Does not change the chart or identify measure one.", z.strictObject({
+        bpmOnly: z.boolean().default(false).describe("Skip source separation, MERT and offset estimation."),
+    }), creates, (options, signal) => editor.request("dynaria_analyze", { kind: "timing", options }, signal));
+    tool("dynaria_get_midi", "Read transcribed MIDI events", "Page through Basic Pitch events starting in [from,to) numeric bars or [fromMs,toMs). Returns absolute startMs/endMs, pitch and amplitude. Run dynode_dynaria_prepare_audio with enable_midi=true first. Events may extend beyond the range.", z.strictObject({
+        ...selection, track: z.enum(["all", "other", "bass", "vocals"]).default("all"),
+        offset: z.number().int().min(0).max(10000000).default(0), limit: z.number().int().min(1).max(200).default(50),
+    }), readOnly, ({ track, offset, limit, ...range }, signal) => {
+        validateSelection(range);
+        return editor.request("dynaria_query", { kind: "midi", ...range, options: { track, offset, limit } }, signal);
+    });
+    server.registerTool("dynode_dynaria_preview_stem", {
+        title: "Listen to an isolated stem",
+        description: "Return a cached drums, bass, vocals or other stem as a 24 kHz stereo WAV excerpt up to 60 seconds. Supply numeric from/to bars or fromMs/toMs. Run dynode_dynaria_prepare_audio first. Requires FFmpeg.",
+        inputSchema: z.strictObject({ ...selection, stem: z.enum(["drums", "bass", "vocals", "other"]) }),
+        annotations: readOnly, outputSchema,
+    }, async ({ stem, ...range }, ctx) => {
+        validateSelection(range);
+        const signal = ctx.mcpReq.signal;
+        const source = await editor.request("dynaria_query", { kind: "stem", ...range, options: { stem } }, signal);
+        if (typeof source.path !== "string" || !source.range || source.stem !== stem)
+            throw new Error("Invalid stem response.");
+        const preview = await audioPreview(source.path, source.range, signal);
+        const result = json({ stem, startMs: preview.startMs, endMs: preview.endMs,
+            mimeType: preview.mimeType, audioBytes: preview.data.length });
+        return { ...result, content: [...result.content, { type: "audio", mimeType: preview.mimeType, data: preview.data.toString("base64") }] };
+    });
+    tool("dynaria_release", "Release idle Dynaria models", "Stop the idle worker and free model memory. Keeps the song cache. Running jobs must finish or be explicitly cancelled first.", z.strictObject({}), modifies, (_, signal) => editor.request("dynaria_release", {}, signal));
+    tool("dynaria_status", "Read generation or analysis progress", "Read the current or most recent job by jobId. Status is running, completed, failed or cancelled. On completion inspect analysis for audio jobs or edit, elapsedSeconds, modelHit and cacheHit for generation.", jobRequest, readOnly, (args, signal) => editor.request("dynaria_status", args, signal));
+    tool("dynaria_cancel", "Cancel generation or analysis", "Cancel the specified job if running. A job that already completed keeps its edit. Inspect status before undoing.", jobRequest, modifies, (args, signal) => editor.request("dynaria_cancel", args, signal));
     tool("replace_range", "Replace a range in one edit", "Replace all faces in [from,to) bars or [fromMs,toMs) with nonempty dynaria-dynode-v1 notes. time_ms is absolute audio time. Use dynode_locate for exact boundaries. Cross-boundary Holds are protected. Returns added, removed, protectedHolds and skipped counts. No Dynaria installation required.", z.strictObject({
         ...selection,
         notes: z.array(z.strictObject({

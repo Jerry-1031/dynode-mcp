@@ -94,7 +94,10 @@ try {
   const http = process.argv.includes("--http") ? await startHttp() : undefined;
   if (!http) await client.connect(stdio);
   const list = await client.listTools();
-  assert.equal(list.tools.length, 26);
+  assert.equal(list.tools.length, 34);
+  for (const name of ["get_context", "dynaria_environment", "dynaria_cache_info", "dynaria_prepare_audio",
+    "dynaria_estimate_timing", "dynaria_get_midi", "dynaria_preview_stem", "dynaria_release"])
+    assert.ok(list.tools.some(tool => tool.name === "dynode_" + name));
   for (const name of ["list_sessions", "attach", "detach", "dynaria_generate", "dynaria_status", "dynaria_cancel", "replace_range"])
     assert.ok(list.tools.some(tool => tool.name === "dynode_" + name));
   assert.equal((await run("list_sessions")).attached, null);
@@ -157,6 +160,14 @@ try {
       tap, { ...tap, type: "HOLD", time_ms: 1000, duration_ms: 1000 },
     ] });
     assert.equal(patch.added, 2);
+    const context = await run("get_context", { from: 1, to: 2, surroundingBars: 1 });
+    assert.equal(context.statistics.notes, 2);
+    assert.equal(context.statistics.types.hold, 1);
+    assert.equal(context.statistics.crossingHolds, 0);
+    assert.equal(context.statistics.averageNps, 1);
+    assert.equal(context.bars[0].notes, 2);
+    assert.equal(context.next.notes, 0);
+    assert.equal((await run("get_context", { fromMs: 1500, toMs: 2500 })).statistics.crossingHolds, 1);
     assert.ok((await run("history", { action: "undo" })).changed);
     assert.equal((await run("list_notes")).total, 0);
     const edited = await run("set_chart", { metadata: { charter: "MCP" } });

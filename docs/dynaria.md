@@ -1,6 +1,6 @@
 # 用 MCP 连接 DyNode 和 Dynaria
 
-先按[启动说明](../README.md)配置 MCP，使用支持 `.mcp` 和 `.dynaria` 命令的 Windows 版 DyNode。重新构建服务后需重新连接客户端。连接窗口、直接替换音符、查看谱面都可以单独使用。只有自动生成需要在 DyNode 启动页的「Dynaria 设置」中配置本机环境，详见配套 DyNode 仓库的 `docs/dynaria.md`。
+先按[启动说明](../README.md)配置 MCP，使用支持音频分析的 Windows 版 DyNode。重新构建服务后需重新连接客户端。连接窗口、直接替换音符、查看谱面和统计上下文都可以单独使用。Dynaria 分析和自动生成需要在 DyNode 启动页的「Dynaria 设置」中配置本机环境，详见配套 DyNode 仓库的 `docs/dynaria.md`。
 
 ## 选择目标窗口
 
@@ -14,6 +14,31 @@
 每份邀请只接受首个客户端。邀请通过同一 Windows 账户的 `%LOCALAPPDATA%/DyNode-MCP` 发现。只在信任本机客户端及有权访问 HTTP 服务的调用方时开启共享。会话 ID 用来选窗，本身不提供身份认证。HTTP 连接仍须携带服务端令牌。没有新增监听端口。
 
 关闭或切换工程会撤销共享。客户端消失后编辑器在约 45 秒未收到心跳时回收连接。旧连接报错时，先检查目标工程及最近一次操作结果，避免盲目重试。调用 `dynode_detach` 才能回到独立模式，之前的独立窗口仍可继续使用。共享窗口保留原自动保存行为，断开不会撤销已完成的编辑，也不会主动保存文件。
+
+## 先了解谱面和音乐
+
+以下工具均使用活动工程。用 `{"from":17,"to":25}` 查询第 17 至 24 小节，也可用 `{"fromMs":22000,"toMs":33000}` 指定音频毫秒。两种范围都是左闭右开，不能混用。小节坐标使用一基数字，可带小数。原有 `dynode_list_notes` 和 `dynode_preview_chart` 仍使用对象形式的小节坐标。
+
+| 工具 | 示例参数 | 返回结果 |
+| --- | --- | --- |
+| `dynode_get_context` | `{"from":17,"to":25,"surroundingBars":4}` | 工程、Timing、选段和前后段统计、各小节密度、工作进程状态 |
+| `dynode_dynaria_environment` | `{}` | Python、PyTorch、显卡、设备设置、缺失权重、缓存写权限和模型驻留状态 |
+| `dynode_dynaria_cache_info` | `{}` | 当前音频的歌曲标识、分轨文件列表、特征和 MIDI 是否可用 |
+| `dynode_dynaria_prepare_audio` | `{"enable_midi":true}` | 异步准备四轨、MERT 和可选 Basic Pitch 转录，复用已有的有效缓存 |
+| `dynode_dynaria_estimate_timing` | `{"bpmOnly":false}` | 异步估算全曲速度和拍网格相位，返回首个工程 Timing 供比较 |
+| `dynode_dynaria_preview_stem` | `{"stem":"drums","from":17,"to":25}` | 指定分轨的 WAV 音频块，最长 60 秒，需要 FFmpeg 和支持音频的客户端 |
+| `dynode_dynaria_get_midi` | `{"track":"other","from":17,"to":25,"limit":50}` | 自动转录事件，绝对起止毫秒、音高、振幅、总数和下一页偏移量 |
+| `dynode_dynaria_release` | `{}` | 释放空闲的 Python 工作进程和模型，保留磁盘缓存 |
+
+准备音频和估算 Timing 共用生成任务的 `jobId`、`dynode_dynaria_status` 与 `dynode_dynaria_cancel`。完成后读 `analysis` 字段。每个编辑器一次运行一个任务，开始下一个任务前请取走上一个结果。短查询不会覆盖上一次任务。若正忙，请等任务结束后再读取缓存或释放进程。分析不会写入音符或 Timing。
+
+**统计口径**　省略范围时汇总全谱。选段前后默认各取 4 小节，可用 `surroundingBars` 调成 0 到 32。所有音符按键头计数，Hold 的尾键不计。跨界 Hold 单独计数，右端恰好结束的 Hold 不算跨界。相对每组第一个键头差距不超过 1 ms 的音符视为同一组，同时按下三键以上也计入双键以上组数。峰值为滚动一秒内最多的键头数。每小节统计会按实际 Timing 截断，最多返回 128 小节，超出时标记 `barsTruncated`，总体统计仍覆盖整个范围。若有 `dynaria.lastCacheCheck`，它是最近一次检查或准备时的结果，需要实时状态请用缓存查询工具。
+
+**音频与 MIDI**　先查缓存，缺失时再准备。分轨可选 `drums`、`bass`、`vocals`、`other`。MIDI 可选后三轨或 `all`，只返回起点在范围内的事件，尾点可以超出范围。默认 50 条，每页最多 200 条，使用 `nextOffset` 作为下一次的 `offset`。同一音频重新分轨或转录的事件数可能不同，请结合分轨试听、重音和谱面难度判断取舍。这里不导入外部 MIDI 文件。
+
+**Timing 估算**　至少需要 4 秒音频。只想估速度时传 `{"bpmOnly":true}`，无需分轨或 MERT。默认完整模式在缺少缓存时会先准备音频。`phaseMs` 是下游网格的相位，`firstGridBeatMs` 是该网格在零点后的第一个非负时间。两者均不能确定音乐的首个强拍。若工程首个 BPM 在 30 至 500 之间，`projectGrid` 会按这个速度另算相位，给出最接近原偏移的网格点和偏差。
+
+当估算 BPM 与工程首个 BPM 相差超过 0.5% 时，`tempoConflict` 为真。`relatedTempos` 只列举常见倍速关系，`possibleProjectRatio` 表示某个倍率下的结果与工程相差不超过 0.5%。例如 121.35 乘 3/2 得到 182.025，与 182 很接近。应听取鼓组并结合变速点复核，避免直接覆盖现有 Timing。此工具不自动识别完整变速表。
 
 ## 自动生成
 
@@ -67,4 +92,4 @@ npm run smoke -- --http
 npm run smoke:dynaria -- "C:/charts/song.dyn" 17 25
 ```
 
-最后一项会复制工程至临时目录，要求源工程使用可访问的绝对音频路径，给出的选段有可生成的音符并且已配置 MIDI 依赖。它验证取消、小节和毫秒生成、模型与歌曲缓存复用、谱面预览、整段替换和逐次撤销。
+最后一项会复制工程至临时目录，要求源工程使用可访问的绝对音频路径，给出的选段有可生成的音符并且已配置 MIDI 依赖。它验证环境与缓存、四轨试听、MIDI 分页、Timing 估算、分析前后谱面一致性、取消、小节和毫秒生成、模型与歌曲缓存复用、谱面预览、整段替换和逐次撤销。
