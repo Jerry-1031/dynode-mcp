@@ -1,10 +1,10 @@
 # DyNode MCP
 
-DyNode MCP 让 agent 用小节和分拍直接制谱。服务器默认通过本机 stdio 接入 MCP 客户端，也支持 Streamable HTTP。第一次调用谱面工具时启动一个独立的 DyNode 编辑器窗口。制谱、撤销、DYN 读写和 XML 导出由编辑器处理。本项目使用 GPT 6.2 Sol 开发。
+DyNode MCP 让 agent 用小节和分拍直接制谱。服务器默认通过本机 stdio 接入 MCP 客户端，也支持 Streamable HTTP。默认按需启动独立的 DyNode 窗口。谱师也可以在已有工程中输入 `.mcp start`，让 Agent 按会话 ID 连接。详见[连接现有窗口与 Dynaria 制谱](docs/dynaria.md)。制谱、撤销、DYN 读写和 XML 导出由编辑器处理。本项目使用 GPT 6.2 Sol 开发。
 
 ## 启动
 
-1. 准备带 MCP 桥接的 Windows 版 DyNode，并保留可执行文件旁的游戏数据和扩展。已有可用构建可以直接沿用，目前 Release 更新到 [v0.2.9-alpha](https://github.com/Jerry-1031/DyNode/releases/tag/v0.2.9-alpha)，点 `Assets`，下载 `DyNode.zip` 并解压。
+1. 准备带 MCP 桥接的 Windows 版 DyNode，并保留可执行文件旁的游戏数据和扩展。使用实时连接和 Dynaria 工具请更新至 [v0.2.9-beta](https://github.com/Jerry-1031/DyNode/releases/tag/v0.2.9-beta)，点 `Assets`，下载 `DyNode.zip` 并解压。
    - 下载自行构建时使用 [Jerry-1031/DyNode](https://github.com/Jerry-1031/DyNode)，本项目也是基于这个版本构建。
 2. 安装 Node.js 22 或更新版本。克隆本仓库，在仓库根目录运行 `npm ci --omit=dev` 安装运行依赖。仓库已包含编译好的 `dist/index.js` 及其配套模块。
 3. 将下列 TOML 加入 MCP 配置，填写本机绝对路径（下载解压好的 Release 中的 `DyNode.exe`）并重新连接。
@@ -158,7 +158,7 @@ bearer_token_env_var = "DYNODE_HTTP_TOKEN"
 
 DyNode 的 F5 XML 仅包含首个 BPM，后续 Timing 通过小数拍坐标表达，适用于 Dynamite 实机。F6 XML 保留多段 BPM 与原生 Timing，仅供 Dynamaker-modified 读取。MCP 的 `dynode_export_chart` 对应 F5 实机谱导出；预览内部使用 F6，不要将预览的临时 XML 当作实机谱发布。
 
-每个 MCP 连接有自己的编辑器窗口，同一连接的工具操作该窗口中的活跃项目。切换项目时，`replaceCurrent: true` 表示允许替换当前项目。会话中的谱面改动要显式保存。保存到已有文件需要 `overwrite: true`，此时 DyNode 仍会使用原生备份机制。MCP 保存的项目引用本地媒体路径，移动工程时请一并处理媒体路径。结束会话前先保存。
+独立模式下每个 MCP 连接有自己的编辑器窗口，同一连接的工具操作该窗口中的活跃项目。切换项目时，`replaceCurrent: true` 表示允许替换当前项目。会话中的谱面改动要显式保存。保存到已有文件需要 `overwrite: true`，此时 DyNode 仍会使用原生备份机制。MCP 保存的项目引用本地媒体路径，移动工程时请一并处理媒体路径。结束会话前先保存。
 
 在 Codex 中打开本仓库即可载入制谱 Skill。也可以把整个 `.agents/skills/dynode-charting` 目录复制到制谱工作区的 `.agents/skills/`，或放到用户目录的 `.agents/skills/` 供多个工作区使用。[制谱 Skill](.agents/skills/dynode-charting/SKILL.md)
 
