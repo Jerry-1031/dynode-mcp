@@ -94,7 +94,15 @@ try {
   const http = process.argv.includes("--http") ? await startHttp() : undefined;
   if (!http) await client.connect(stdio);
   const list = await client.listTools();
-  assert.equal(list.tools.length, 19);
+  assert.equal(list.tools.length, 26);
+  for (const name of ["list_sessions", "attach", "detach", "dynaria_generate", "dynaria_status", "dynaria_cancel", "replace_range"])
+    assert.ok(list.tools.some(tool => tool.name === "dynode_" + name));
+  assert.equal((await run("list_sessions")).attached, null);
+  await assert.rejects(run("attach", { sessionId: "../untrusted" }));
+  await assert.rejects(run("dynaria_generate", { from: 1, toMs: 2000 }));
+  await assert.rejects(run("dynaria_generate", { from: 1, to: 3, options: { max_chord: 4 } }));
+  await assert.rejects(run("dynaria_generate", { from: 1, to: 3, options: { python: "invalid" } }));
+  await assert.rejects(run("replace_range", { from: 1, to: 3, notes: [] }));
   assert.ok(list.tools.every(tool => tool.inputSchema.type === "object"));
   const spectrum = await call("spectrogram", { audioPath, startMs: 750, endMs: 1750 });
   assert.equal(spectrum.structuredContent.startMs, 750);
@@ -141,6 +149,16 @@ try {
     assert.equal(fresh.metadata.title, "MCP 测试 & chart");
     assert.equal(fresh.audioPath, audioPath);
     assert.equal(fresh.timing[0].bpm, 120);
+    const tap = { face: "front", type: "NORMAL", pos: 2.5, width: 1, time_ms: 0 };
+    await assert.rejects(run("replace_range", { from: 1, to: 2, notes: [{ ...tap, type: "HOLD" }] }));
+    await assert.rejects(run("replace_range", { fromMs: 0, toMs: 2000, notes: [tap, { ...tap, time_ms: 2000 }] }));
+    assert.equal((await run("list_notes")).total, 0);
+    const patch = await run("replace_range", { from: 1, to: 2, notes: [
+      tap, { ...tap, type: "HOLD", time_ms: 1000, duration_ms: 1000 },
+    ] });
+    assert.equal(patch.added, 2);
+    assert.ok((await run("history", { action: "undo" })).changed);
+    assert.equal((await run("list_notes")).total, 0);
     const edited = await run("set_chart", { metadata: { charter: "MCP" } });
     assert.equal(edited.metadata.artist, "Fixture");
     assert.equal(edited.metadata.charter, "MCP");

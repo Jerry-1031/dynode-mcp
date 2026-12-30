@@ -6,6 +6,7 @@ import { extname } from "node:path";
 import * as z from "zod/v4";
 import { audioInfo, audioPreview, spectrogram } from "./audio.js";
 import { Editor, localFile, outputFile } from "./editor.js";
+import { generationOptions, jobRequest, selection, validateSelection } from "./dynaria.js";
 import { locateRange, locatedRange, renderChartPreview, type BarRange, type TimeRange } from "./preview.js";
 
 type Data = Record<string, unknown>;
@@ -154,7 +155,9 @@ function createServer() {
   const editor = new Editor();
   const server = new McpServer({ name: "dynode-mcp-server", version }, {
     instructions: [
-      "Create from audio with dynode_create_chart or open a local .dyn, .xml, or .dy with dynode_open_chart.",
+      "To work in a user's running editor, ask them to run .mcp start there. Use dynode_list_sessions then dynode_attach with the intended ID. Verify the returned chart before editing. Never guess between windows.",
+      "Otherwise use an independent editor: create from audio with dynode_create_chart or open a local .dyn, .xml, or .dy with dynode_open_chart.",
+      "Use dynode_dynaria_generate for asynchronous local AI replacement of a range. Poll dynode_dynaria_status until terminal before editing, detaching or saving. Use dynode_replace_range for an explicit note list. Each successful replacement takes one undo.",
       "Use dynode_get_chart for BPM, meter, region types and audio. If BPM is unknown, verify Timing before writing. The default 120 BPM is a starting value.",
       "With matching osu! reference audio and a .osu file, use dynode_import_osu to load Timing into the active chart.",
       "Write notes with dynode_add_notes. Use a one-based bar and fraction of that measure, e.g. {bar:12,fraction:'3/8'}.",
@@ -181,6 +184,45 @@ function createServer() {
     const callback = async (args: z.output<S>, ctx: ServerContext) => json(await handler(args, ctx.mcpReq.signal));
     server.registerTool(`dynode_${name}`, { title, description, inputSchema, annotations, outputSchema }, callback as ToolCallback<S>);
   }
+
+  tool("list_sessions", "List shared DyNode windows", "List live .mcp start invitations for this Windows user without launching an editor. Match the ID shown by .mcp status. An attached ID absent from the list may be disconnected.", z.strictObject({}), readOnly,
+    () => editor.sessions());
+
+  tool("attach", "Attach to a shared chart", "Claim one window explicitly shared by its user. Returns sessionId and chart. All chart tools target that project until dynode_detach. Opening or creating a different project is blocked.", z.strictObject({
+    sessionId: z.string().regex(/^[A-Z0-9]{20}$/),
+  }), creates, ({ sessionId }, signal) => editor.attach(sessionId, signal));
+
+  tool("detach", "Disconnect from a shared chart", "Revoke the current attachment and return to independent mode. Leaves the user's window open. Cancels unfinished generation submitted through this attachment.", z.strictObject({}), modifies,
+    () => editor.detach());
+
+  tool("dynaria_generate", "Generate a chart range", "Replace a half-open range using Dynaria in the active chart. Use from/to bars OR fromMs/toMs. Example: {from:17,to:25,options:{difficulty:14.5,model:'giga',enable_midi:true}}. Returns immediately with jobId. Poll status every few seconds. Successful edits are undoable and not explicitly saved.", z.strictObject({
+    ...selection,
+    confirmTiming: z.boolean().default(false).describe("Only with explicit confirmation for truncated or non-4/4 measures using equivalent four-beat BPM."),
+    options: generationOptions.prefault({}),
+  }), modifies, (args, signal) => {
+    validateSelection(args);
+    return editor.request("dynaria_submit", args, signal);
+  });
+
+  tool("dynaria_status", "Read generation progress", "Read the current or most recent job by jobId. Status is running, completed, failed or cancelled. On completion inspect edit, elapsedSeconds, modelHit and cacheHit.", jobRequest, readOnly,
+    (args, signal) => editor.request("dynaria_status", args, signal));
+  tool("dynaria_cancel", "Cancel generation", "Cancel the specified job if running. A job that already completed keeps its edit. Inspect status before undoing.", jobRequest, modifies,
+    (args, signal) => editor.request("dynaria_cancel", args, signal));
+
+  tool("replace_range", "Replace a range in one edit", "Replace all faces in [from,to) bars or [fromMs,toMs) with nonempty dynaria-dynode-v1 notes. time_ms is absolute audio time. Use dynode_locate for exact boundaries. Cross-boundary Holds are protected. Returns added, removed, protectedHolds and skipped counts. No Dynaria installation required.", z.strictObject({
+    ...selection,
+    notes: z.array(z.strictObject({
+      face, type: z.enum(["NORMAL", "CHAIN", "HOLD"]), pos: position, width,
+      time_ms: offsetMs, duration_ms: z.number().min(0).max(36_000_000).default(0),
+    })).min(1).max(5000),
+  }), modifies, (args, signal) => {
+    validateSelection(args);
+    for (const note of args.notes) {
+      if ((note.type === "HOLD") !== (note.duration_ms > 0))
+        throw new Error("Only HOLD requires a positive duration_ms. Use zero for NORMAL and CHAIN.");
+    }
+    return editor.request("replace_range", args, signal);
+  });
 
   tool("create_chart", "Create chart", "Start a blank project with a first Timing point. Defaults to 120 BPM, 4/4, at 0 ms. Set replaceCurrent when deliberately switching from an open chart.", z.strictObject({
     title: metadata.shape.title, audioPath: path.optional(), bpm: bpm.default(120),

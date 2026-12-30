@@ -10,7 +10,8 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "smoke:dynaria": "node scripts/dynaria-smoke.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/node": "2.1.1",

@@ -7,6 +7,10 @@ description: 用 DyNode MCP 从本地音频创作 Dynamix 或 Dynamite 谱面，
 
 使用当前会话发现的 `dynode_*` 工具。文件参数用 DyNode 所在机器的绝对路径。安装配置与完整命令说明见 [dynode-mcp 使用指南](../../../README.md)。
 
+如果谱师要操作已打开的工程，先读[连接现有窗口与 Dynaria 选段生成](../../../docs/dynaria.md)。用 `dynode_list_sessions` 查找谱师通过 `.mcp start` 开放的窗口，按会话 ID 调用 `dynode_attach`，核对返回的工程、音频和 Timing。此时跳过下面第 1 步。没有匹配窗口或存在歧义时请谱师确认，避免另开副本或猜测目标。断线后先核对改动，主动 `dynode_detach` 后才回到独立模式。
+
+需要用 Dynaria 时，先确定选段、难度和采音目标。调用 `dynode_dynaria_generate`，例如 `{"from":17,"to":25,"options":{"difficulty":14.5,"model":"giga","enable_midi":true}}`。每隔几秒用 `dynode_dynaria_status` 查询返回的 `jobId`，需要中止时用 `dynode_dynaria_cancel`。等待期间不要编辑、保存或断开。完成后回读音符和预览，检查跨界 Hold、跳过数量、密度和手序。若只需修改个别音符，优先按 ID 精修。需要整体重写时可用 `dynode_replace_range` 一次替换选段的三个面，使用绝对音频毫秒。每次成功的整段改写可单独撤销。
+
 1. 只有音频时调用 `dynode_create_chart`，例如 `{"title":"曲名","audioPath":"C:/charts/song.ogg","bpm":150}`。已有谱面时调用 `dynode_open_chart` 并传 `path`。`.dyn` 直接打开，`.xml` 和 `.dy` 导入为可编辑项目。可用 `audioPath` 指定参考音频。
 2. 调用 `dynode_get_chart` 核对音频、Timing 和分区。未知 BPM 时先确认节拍与首拍；120 BPM、4/4、0 ms 是新建默认值。可用 `dynode_edit_timing` 指定 BPM、拍号和音频偏移。有与音频匹配的 osu! 谱面时，传 `{"path":"C:/charts/reference.osu"}` 给 `dynode_import_osu`。默认只导入 Timing，采音时可参考原谱物件。需要将物件也追加到当前谱面时才传 `importHitObjects: true`。拿到 `.osz` 时先解压，并按所选 `.osu` 的 `AudioFilename` 找音频。
 3. 创作前可用 `dynode_preview_audio` 听参考音频。支持音频内容的 MCP 客户端和模型会收到可播放音频块；传 `startMs` / `endMs`，或 `from` / `to` 小节位置，可听最多 60 秒的 WAV 片段。若客户端不支持音频块，用 `dynode_spectrogram` 观察频谱，例如 `{"startMs":60000,"endMs":63000,"lowHz":30,"highHz":700,"resolution":"frequency"}` 查看 1:00–1:03 的低频细节，再用 `dynode_locate` 对照节拍网格。

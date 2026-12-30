@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { listSessions, SharedSession } from "./sessions.js";
 
 type Data = Record<string, unknown>;
 type Reply = { ok: true; data: Data } | { ok: false; error: string };
@@ -39,9 +40,46 @@ export class Editor {
   private sequence = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private cleanup?: () => void;
+  private shared?: SharedSession;
+
+  private enqueue<T>(run: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(run);
+    this.queue = result.catch(() => undefined);
+    return result;
+  }
+
+  sessions() {
+    return this.enqueue(async () => ({
+      attached: this.shared?.sessionId ?? null, sessions: await listSessions(),
+    }));
+  }
+
+  attach(sessionId: string, signal: AbortSignal) {
+    return this.enqueue(async () => {
+      if (this.shared) throw new Error("Detach from the current session before attaching again.");
+      signal.throwIfAborted();
+      this.shared = await SharedSession.claim(sessionId);
+      try {
+        return await this.send("attach", {}, signal);
+      } catch (error) {
+        await this.shared.release();
+        this.shared = undefined;
+        throw error;
+      }
+    });
+  }
+
+  detach() {
+    return this.enqueue(async () => {
+      const sessionId = this.shared?.sessionId ?? null;
+      await this.shared?.release();
+      this.shared = undefined;
+      return { detached: sessionId, mode: "independent" };
+    });
+  }
 
   async close() {
-    await this.queue;
+    await this.detach().catch(console.error);
     if (this.cleanup) {
       process.off("exit", this.cleanup);
       this.cleanup();
@@ -91,7 +129,7 @@ export class Editor {
   }
 
   requestSequence(requests: { action: string; args: Data }[], signal?: AbortSignal): Promise<Data[]> {
-    const result = this.queue.then(async () => {
+    return this.enqueue(async () => {
       const replies: Data[] = [];
       for (const { action, args } of requests) {
         signal?.throwIfAborted();
@@ -99,19 +137,20 @@ export class Editor {
       }
       return replies;
     });
-    this.queue = result.catch(() => undefined);
-    return result;
   }
 
   private async send(action: string, args: Data, signal?: AbortSignal): Promise<Data> {
-    const dir = await this.launch();
+    const shared = this.shared;
+    await shared?.check();
+    const dir = shared?.dir ?? await this.launch();
     const id = String(++this.sequence);
     const request = join(dir, "request.json");
     const staging = join(dir, "request.tmp");
     const response = join(dir, `response-${id}.json`);
     const timeout = performance.now() + 55_000;
     signal?.throwIfAborted();
-    await writeFile(staging, JSON.stringify({ protocol: 1, id, action, args }));
+    await writeFile(staging, JSON.stringify({ protocol: 1, id, action, args,
+      client: shared?.client, sessionId: shared?.sessionId }), { flag: "wx" });
     await rename(staging, request);
     try {
       while (performance.now() < timeout) {
@@ -124,7 +163,16 @@ export class Editor {
           if (!result.ok) throw new Error(result.error);
           return result.data;
         }
-        if (this.child?.exitCode !== null || this.child.signalCode !== null) {
+        if (shared) {
+          // A long modal dialog can stall the editor heartbeat. Withdraw an
+          // unclaimed edit so it cannot appear later after reporting failure.
+          try {
+            await shared.check();
+          } catch (error) {
+            await this.withdraw(request);
+            throw error;
+          }
+        } else if (this.child?.exitCode !== null || this.child.signalCode !== null) {
           throw new Error("DyNode exited before replying. Verify the build starts normally and includes the MCP bridge.");
         }
         // Once claimed, finish waiting for the real outcome before starting another edit.
