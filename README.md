@@ -4,7 +4,7 @@ DyNode MCP 让 agent 用小节和分拍直接制谱。服务器默认通过本�
 
 ## 启动
 
-1. 准备带 MCP 桥接的 Windows 版 DyNode，并保留可执行文件旁的游戏数据和扩展。使用实时连接和 Dynaria 工具请更新至 [v0.2.9-beta](https://github.com/Jerry-1031/DyNode/releases/tag/v0.2.9-beta)，点 `Assets`，下载 `DyNode.zip` 并解压。
+1. 准备带 MCP 桥接的 Windows 版 DyNode，并保留可执行文件旁的游戏数据和扩展。使用实时连接和 Dynaria 工具请更新至 [v0.2.9](https://github.com/Jerry-1031/DyNode/releases/tag/v0.2.9)，点 `Assets`，下载 `DyNode.zip` 并解压。
    - 下载自行构建时使用 [Jerry-1031/DyNode](https://github.com/Jerry-1031/DyNode)，本项目也是基于这个版本构建。
 2. 安装 Node.js 22 或更新版本。克隆本仓库，在仓库根目录运行 `npm ci --omit=dev` 安装运行依赖。仓库已包含编译好的 `dist/index.js` 及其配套模块。
 3. 将下列 TOML 加入 MCP 配置，填写本机绝对路径（下载解压好的 Release 中的 `DyNode.exe`）并重新连接。

@@ -112,6 +112,7 @@ try {
   assert.ok((await run("dynaria_release")).released);
   console.log("PASS analysis, four previews, MIDI, unchanged Timing and notes.");
   const options = { difficulty: 14.5, model: "giga", enable_midi: true, triple_bias: -0.1 };
+  if (env.supportsBpmFold) options.auto_fold_extreme_bpm = true;
   const job = await run("dynaria_generate", { from, to, options });
   const { startMs: fromMs, endMs: toMs } = job.range;
   await assert.rejects(run("dynaria_status", { jobId: "wrong" }), /Unknown Dynaria job/);

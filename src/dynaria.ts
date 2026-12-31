@@ -39,6 +39,7 @@ export const generationOptions = z.strictObject({
   cfg_scale: z.number().min(0).max(10).optional(),
   threshold: z.number().min(0).max(1).optional(),
   enable_critic: z.boolean().optional(),
+  auto_fold_extreme_bpm: z.boolean().optional().describe("Dynaria v1.2.1+ defaults to folding equivalent BPM outside 70..280 during inference. The original Timing is preserved. Omit for older versions."),
   enable_chain_relief: z.boolean().optional(),
   crash_only: z.boolean().optional(),
   style: label,

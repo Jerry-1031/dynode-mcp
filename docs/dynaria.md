@@ -22,7 +22,7 @@
 | 工具 | 示例参数 | 返回结果 |
 | --- | --- | --- |
 | `dynode_get_context` | `{"from":17,"to":25,"surroundingBars":4}` | 工程、Timing、选段和前后段统计、各小节密度、工作进程状态 |
-| `dynode_dynaria_environment` | `{}` | Python、PyTorch、显卡、设备设置、缺失权重、缓存写权限和模型驻留状态 |
+| `dynode_dynaria_environment` | `{}` | Dynaria 版本（如提供）、BPM 折算支持、Python、PyTorch、显卡、设备设置、缺失权重、缓存写权限和模型驻留状态 |
 | `dynode_dynaria_cache_info` | `{}` | 当前音频的歌曲标识、分轨文件列表、特征和 MIDI 是否可用 |
 | `dynode_dynaria_prepare_audio` | `{"enable_midi":true}` | 异步准备四轨、MERT 和可选 Basic Pitch 转录，复用已有的有效缓存 |
 | `dynode_dynaria_estimate_timing` | `{"bpmOnly":false}` | 异步估算全曲速度和拍网格相位，返回首个工程 Timing 供比较 |
@@ -60,6 +60,7 @@
 
 - 两种范围都是左闭右开。小节从 1 开始，可用 `17.5` 表示第 17 小节中点。也可以改用 `fromMs` 和 `toMs` 指定绝对音频毫秒。同一请求只用一种范围。遇到非 4/4 或截断小节时，应在谱师同意用等效四拍 BPM 之后才传顶层 `confirmTiming: true`。
 - `options` 可省略。默认模型为 `auto`，定数 14.5，自动 MIDI 关闭。模型可选 `base` 或 `giga`，自动模式的分界定数是 13.5。这里的定数和工程难度索引不同。高级参数及取值范围见 [dynaria.ts](../src/dynaria.ts)。
+- DyNode v0.2.9 可通过 `dynode_dynaria_environment` 查询 `dynariaVersion` 和 `supportsBpmFold`。Dynaria v1.2.1 默认在等效 BPM 低于 70 或高于 280 时折算推理速度，写回时保留工程的原始 Timing。需要关闭时传 `options.auto_fold_extreme_bpm: false`。旧版编辑器请省略此参数。
 - 提交后立即返回 `jobId`。每隔几秒调用 `dynode_dynaria_status`，传入 `{"jobId":"实际返回值"}`。运行期间请暂停编辑。返回 `completed` 才表示已经写入编辑器。检查 `edit`、`elapsedSeconds`、`cacheHit` 和 `modelHit`，再回读选段或调用 `dynode_preview_chart`。
 - 取消时向 `dynode_dynaria_cancel` 提交同一个 `jobId`。一个编辑器只保留最近一次任务。任务失败或取消会保留原谱，已经完成的任务要用撤销来还原。共享连接断开会取消由该连接提交的未完成任务。
 
